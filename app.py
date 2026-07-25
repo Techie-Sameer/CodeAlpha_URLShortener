@@ -1,7 +1,8 @@
-from flask import Flask, request, redirect, render_template
+from flask import Flask, request, redirect, render_template, jsonify
 from flask_sqlalchemy import SQLAlchemy
 import random
 import string
+from datetime import datetime
 
 app = Flask(__name__)
 
@@ -15,8 +16,27 @@ db = SQLAlchemy(app)
 # Database Model
 class URL(db.Model):
     id = db.Column(db.Integer, primary_key=True)
-    original_url = db.Column(db.String(500), nullable=False)
-    short_code = db.Column(db.String(10), unique=True, nullable=False)
+
+    original_url = db.Column(
+        db.String(500),
+        nullable=False
+    )
+
+    short_code = db.Column(
+        db.String(10),
+        unique=True,
+        nullable=False
+    )
+
+    created_at = db.Column(
+        db.DateTime,
+        default=datetime.utcnow
+    )
+
+    clicks = db.Column(
+        db.Integer,
+        default=0
+    )
 
 
 # Create Database
@@ -43,8 +63,19 @@ def home():
 # Shorten URL
 @app.route("/shorten", methods=["POST"])
 def shorten():
-    original_url = request.form["url"]
+    original_url = request.form["url"].strip()
 
+    # Add https:// if user doesn't provide it
+    if not original_url.startswith(("http://", "https://")):
+        original_url = "https://" + original_url
+
+    # Check if URL already exists
+    existing_url = URL.query.filter_by(original_url=original_url).first()
+
+    if existing_url:
+        return f"http://127.0.0.1:5000/{existing_url.short_code}"
+
+    # Generate a new short code
     code = generate_code()
 
     new_url = URL(
@@ -64,10 +95,33 @@ def redirect_url(short_code):
     url = URL.query.filter_by(short_code=short_code).first()
 
     if url:
+        # Increase click count
+        url.clicks += 1
+        db.session.commit()
+
         return redirect(url.original_url)
 
     return "URL Not Found", 404
 
+# Get All Stored URLs
+@app.route("/api/urls", methods=["GET"])
+def get_all_urls():
+
+    urls = URL.query.all()
+
+    data = []
+
+    for url in urls:
+        data.append({
+            "id": url.id,
+            "original_url": url.original_url,
+            "short_code": url.short_code,
+            "short_url": f"http://127.0.0.1:5000/{url.short_code}",
+            "clicks": url.clicks,
+            "created_at": url.created_at.strftime("%Y-%m-%d %H:%M:%S")
+        })
+
+    return jsonify(data)
 
 if __name__ == "__main__":
     app.run(debug=True)
